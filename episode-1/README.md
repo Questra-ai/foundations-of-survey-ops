@@ -18,4 +18,4 @@ npx --no-install osl-verify episode-1/inline.osl
 npm run check
 ```
 
-Keep the final file for Episode 2. There is no server to start for Episode 1.
+[Episode 2](../episode-2/README.md) loads the final file directly. There is no server to start for Episode 1.
