@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import Ajv from "ajv/dist/2020.js";
 import addFormats from "ajv-formats";
-import api from "../snapshots/osp/openapi.json" with { type: "json" };
-import schemas from "../snapshots/osp/schemas.json" with { type: "json" };
+import api from "@questra-ai/open-survey-protocol/openapi.json" with { type: "json" };
+import schemas from "@questra-ai/open-survey-protocol/schemas.json" with { type: "json" };
 
 const validator = new Ajv({ strict: false });
 addFormats(validator);
