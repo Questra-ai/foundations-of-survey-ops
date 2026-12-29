@@ -1,21 +1,21 @@
 import { createHash } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
-import { source } from "./load.mjs";
+import { readSurvey } from "./load.mjs";
 
 const file = fileURLToPath(new URL("./answers.sqlite", import.meta.url));
-const revision = createHash("sha256").update(source).digest("hex");
 
 // A local notebook for the SQL demonstration. No bearer or screen tokens.
-export function openAnswers(path = file) {
+export function openAnswers(path = file, source = readSurvey()) {
+  const revision = createHash("sha256").update(source).digest("hex");
   const db = new DatabaseSync(path);
   db.exec(`CREATE TABLE IF NOT EXISTS interviews (
     id TEXT PRIMARY KEY, revision TEXT, status TEXT, answers TEXT
   )`);
   const save = db.prepare("INSERT OR REPLACE INTO interviews VALUES (?, ?, ?, ?)");
   return {
-    save({ id, page, answers }) {
-      const status = ["complete", "screened_out"].includes(page) ? page : "in_progress";
+    save({ id, end, answers }) {
+      const status = end?.status ?? "in_progress";
       save.run(id, revision, status, JSON.stringify(answers));
     },
     rows() {
@@ -35,7 +35,7 @@ export function openAnswers(path = file) {
   };
 }
 if (import.meta.main) {
-  const db = openAnswers();
+  const db = openAnswers(file, readSurvey(process.argv[2]));
   console.table(db.rows());
   db.close();
 }

@@ -1,29 +1,50 @@
 # Foundations of Survey Ops
 
-How does the answer code `weekly` turn into the words “You answered Every week” on the next screen? Follow one local-activities survey from the author’s file to the respondent’s screen.
+How does the answer code `weekly` become “You answered Every week” on the next screen? Follow a survey from its source file through a working HTTP session.
 
 1. [Episode 1 · Open Survey Language](episode-1/README.md) — write two questions, pipe a selected label and decide when to screen out.
-2. [Episode 2 · Open Survey Protocol](episode-2/README.md) — run that exact file, inspect a request and its render packet, correct an invalid answer and compare the two endings.
+2. [Episode 2 · Open Survey Protocol](episode-2/README.md) — serve the same file, inspect the render packets, correct an invalid answer and compare two endings.
 
-## Run the examples
+## Run the recording example
 
-Use Node.js 24.2 or later, npm and Git. From this directory run
+Use Node.js 24.2 or later, npm and Git. In a terminal, run
 
 ```sh
+git clone https://github.com/Questra-ai/foundations-of-survey-ops.git
+cd foundations-of-survey-ops
 npm ci
 npm run check
 npm start
 ```
 
-In a second terminal in this directory, use Bash, curl and jq to try both paths.
+The server loads [survey.osl](episode-1/survey.osl) and listens on `http://127.0.0.1:4317`. In a second terminal in the same directory, use Bash, curl and jq to walk through both endings and inspect the accepted answers.
 
 ```sh
 npm run demo
 npm run answers
 ```
 
-Or import the [Postman collection](episode-2/activities.postman_collection.json) and run it in order. Stop the server with Ctrl+C. Run `npm test` for isolated checks.
+You can also import the [Postman collection](episode-2/activities.postman_collection.json) and run the requests in order. Stop the server with Ctrl+C.
 
-## Scope
+## Try a different survey
 
-The [public OSL tools](https://github.com/Questra-ai/open-survey-language) parse and verify the examples. The small local server understands only the final survey in Episode 1. Its four-block input check and three screens are intentionally specific to this lesson. There is no general expression evaluator, survey loader, browser application or hosted service. Use made-up answers only. Everything runs on loopback.
+[The lunch example](episode-2/lunch.osl) starts with a checkbox, uses numeric meal codes and can end early. Start a new server for that file.
+
+```sh
+npm run check -- episode-2/lunch.osl
+npm start -- episode-2/lunch.osl
+```
+
+Follow the [lunch walkthrough](episode-2/README.md#try-the-lunch-survey), then copy the file and change the questions. You can also run the [inline version of Episode 1](episode-1/inline.osl) with `npm start -- episode-1/inline.osl`.
+
+## What runs locally
+
+The [OSL parser and verifier](https://github.com/Questra-ai/open-survey-language/tree/9cd51fde7614b49b73cc67d65912b573a60fdec8) read the source. The lesson supports a [small subset](episode-2/README.md#supported-osl) of OSL. The client receives one screen at a time. The server keeps the conditions, choice ordering and answer history.
+
+`npm test` runs isolated HTTP sessions and checks their messages against the [pinned OSP snapshot](snapshots/osp/README.md). The tests cover the session operations used here. This example makes no claim of complete OSP conformance.
+
+Use synthetic answers only. The server runs on loopback, stores answers in a local SQLite file and forgets session credentials on restart. It is intended for a local lesson.
+
+## License
+
+[Apache License 2.0](LICENSE). The bundled Open Survey Protocol files include their [original notice](snapshots/osp/NOTICE).

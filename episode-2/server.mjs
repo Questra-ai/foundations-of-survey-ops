@@ -1,13 +1,13 @@
 import { randomUUID } from "node:crypto";
 import { createServer } from "node:http";
-import { load } from "./load.mjs";
+import { load, readSurvey } from "./load.mjs";
 import { openAnswers } from "./answers.mjs";
-import { activityChoices, advance, screen } from "./survey.mjs";
+import { choicesFor, advance, screen } from "./survey.mjs";
 
 function result(survey, session) {
   const resource = screen(survey, session);
   const done = resource.kind === "terminate";
-  const index = { frequency: 0, activities: 1, thanks: 2 }[session.page] ?? 2;
+  const { index } = session;
   return {
     session_token: session.token,
     mode: "test",
@@ -15,12 +15,12 @@ function result(survey, session) {
     render_packet: {
       screen_token: session.screen,
       screen_index: index,
-      ...(!done && { page_id: session.page }),
+      ...(!done && { page_id: survey[index].pageId }),
       resources: [resource],
       actions: {
         advance: !done,
         back: !done && index > 0,
-        ...(!done && { advance_label: index === 2 ? "Finish" : "Next" }),
+        ...(!done && { advance_label: index === survey.length - 1 ? "Finish" : "Next" }),
         ...(!done && index > 0 && { back_label: "Back" }),
       },
     },
@@ -30,9 +30,14 @@ function result(survey, session) {
 const object = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 const createFields = ["survey", "link", "mode", "locale"];
 
-export async function start({ port = 4317, database } = {}) {
-  const survey = await load();
-  const db = openAnswers(database);
+export async function start({ port = 4317, database, file } = {}) {
+  const source = readSurvey(file);
+  const survey = await load(source);
+  // Keep the page IDs from the recorded walkthrough for the bundled example.
+  const recorded = file ? {} : { Q1: "frequency", Q2: "activities", ThankYou: "thanks" };
+  for (const page of survey)
+    page.pageId = Object.hasOwn(recorded, page.name) ? recorded[page.name] : page.name;
+  const db = openAnswers(database, source);
   const sessions = new Map();
 
   const server = createServer(async (req, res) => {
@@ -81,9 +86,9 @@ export async function start({ port = 4317, database } = {}) {
         id: randomUUID(),
         token: randomUUID(),
         screen: randomUUID(),
-        page: "frequency",
-        choices: activityChoices(survey),
-        answers: {},
+        index: 0,
+        choices: survey.map(choicesFor),
+        answers: Object.create(null),
         retries: new Map(),
       };
       sessions.set(session.token, session);
@@ -108,23 +113,19 @@ export async function start({ port = 4317, database } = {}) {
       const retry = session.retries.get(key);
       if (retry) return retry.raw === raw ? send(200, retry.response) : invalid();
     }
-    if (["complete", "screened_out"].includes(session.page))
-      return error(400, "session_not_in_progress", "This session has ended.");
+    if (session.end) return error(400, "session_not_in_progress", "This session has ended.");
 
     if (session.retries.size >= 200)
       return error(409, "x_lesson_limit", "Start a new demo session.");
     if (action === "back") {
-      if (session.page === "frequency")
-        return error(409, "back_unavailable", "Already at the start.");
-      session.page = session.page === "thanks" ? "activities" : "frequency";
+      if (session.index === 0) return error(409, "back_unavailable", "Already at the start.");
+      session.index--;
     } else {
       if (body.screen_token !== session.screen)
         return error(409, "stale_screen", "Resume the current screen.");
       if ("confirm" in body || "optOut" in body) return invalid();
-      const next = advance(survey, session, body.answers);
-      if (next.code) return validation(next);
-      if (next.field) session.answers[next.field] = next.value;
-      session.page = next.page;
+      const problem = advance(survey, session, body.answers);
+      if (problem) return validation(problem);
       db.save(session);
     }
     session.screen = randomUUID();
@@ -140,6 +141,6 @@ export async function start({ port = 4317, database } = {}) {
 }
 
 if (import.meta.main) {
-  const server = await start();
+  const server = await start({ file: process.argv[2] });
   console.log(`Episode 2 is listening at http://127.0.0.1:${server.address().port}`);
 }

@@ -6,7 +6,7 @@
     "node": ">=24.2"
   },
   "scripts": {
-    "check": "osl-verify episode-1/inline.osl && osl-verify episode-1/survey.osl && node episode-2/load.mjs",
+    "check": "node episode-2/load.mjs",
     "start": "node episode-2/server.mjs",
     "demo": "bash episode-2/walkthrough.sh",
     "answers": "node episode-2/answers.mjs",
@@ -15,5 +15,10 @@
   "dependencies": {
     "@questra-ai/osl": "git+https://github.com/Questra-ai/open-survey-language.git#9cd51fde7614b49b73cc67d65912b573a60fdec8",
     "zod": "4.6.7"
+  },
+  "license": "Apache-2.0",
+  "devDependencies": {
+    "ajv": "8.21.0",
+    "ajv-formats": "3.0.1"
   }
 }

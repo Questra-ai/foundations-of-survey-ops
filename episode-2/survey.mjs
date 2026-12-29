@@ -1,97 +1,109 @@
 import { randomInt } from "node:crypto";
-import { pipe } from "./load.mjs";
+import { selectedLabel } from "./load.mjs";
 
-// Only three screens. Each case projects the fields a client needs to draw it.
-export function screen(survey, session) {
-  const { frequency, activities, exit, thanks } = survey;
-  const { page, answers, choices } = session;
-  switch (page) {
-    case "frequency":
-      return {
-        kind: "oneOf",
-        name: frequency.name,
-        prompt: frequency.prompt,
-        choices: frequency.choices.choices.map(({ value, label }) => ({ value, label })),
-        initial: answers.Q1,
-      };
-    case "activities": {
-      const selected = frequency.choices.choices.find((c) => c.value === answers.Q1);
-      return {
-        kind: "manyOf",
-        name: activities.name,
-        prompt: activities.prompt.replace(pipe, () => selected.label),
-        choices,
-        min: activities.min,
-        max: activities.max,
-        initial: answers.Q2,
-      };
+// Shuffle only the unlocked positions, once per interview. Send the final order.
+export function choicesFor(page) {
+  if (page.kind === "display") return;
+  const entries = page.choices.choices;
+  const choices = entries.map(({ value, label, exclusive }) => ({
+    value,
+    label: content(label),
+    ...(exclusive && { exclusive }),
+  }));
+  if (page.order === "shuffle") {
+    const slots = entries.flatMap((c, i) => (c.locked ? [] : [i]));
+    while (slots.length > 1) {
+      const j = slots[randomInt(slots.length)];
+      const i = slots.pop();
+      [choices[i], choices[j]] = [choices[j], choices[i]];
     }
-    case "thanks":
-      return { kind: "present", name: thanks.name, content: thanks.content };
-    case "screened_out":
-      return {
-        kind: "terminate",
-        name: exit.name,
-        status: page,
-        code: "screenOut",
-        message: "Thank you",
-      };
-    case "complete":
-      return {
-        kind: "terminate",
-        name: "completion",
-        status: page,
-        code: page,
-        message: "Thank you",
-      };
-    default:
-      throw new Error("Unknown lesson screen");
-  }
-}
-
-// Shuffle once per session. Only the final, locked choice stays put.
-export function activityChoices({ activities }) {
-  const choices = activities.choices.choices.map(({ value, label, exclusive }) =>
-    exclusive ? { value, label, exclusive } : { value, label },
-  );
-  for (let i = choices.length - 2; i > 0; i--) {
-    const j = randomInt(i + 1);
-    [choices[i], choices[j]] = [choices[j], choices[i]];
   }
   return choices;
 }
 
-// A failed check returns a field error without changing the current screen.
-export function advance(survey, session, answers) {
-  const field = { frequency: "Q1", activities: "Q2" }[session.page];
+// Lesson wording is plain text. OSP content fields hold HTML fragments.
+const content = (text) => text.replaceAll("&", "&amp;");
+
+export function screen(pages, session) {
+  const { index, answers, end } = session;
+  if (end) return end;
+  const page = pages[index];
+  const { kind, name } = page;
+  if (kind === "display") return { kind: "present", name, content: content(page.content) };
+  const prompt = page.prompt.replace(selectedLabel, (_, field) => {
+    const question = pages.find((q) => q.name === field);
+    return question.choices.choices.find((c) => c.value === answers[field]).label;
+  });
+  return {
+    kind: kind === "radio" ? "oneOf" : "manyOf",
+    name,
+    prompt: content(prompt),
+    choices: session.choices[index],
+    ...(kind === "checkbox" && { min: page.min ?? 1, max: page.max }),
+    initial: answers[name],
+  };
+}
+
+function validate(page, answers) {
+  const field = page.kind === "display" ? undefined : page.name;
   const extra = Object.keys(answers).find((key) => key !== field);
   if (extra !== undefined)
     return { field: extra, code: "unknown_field", message: "This field is not on this screen." };
-  if (session.page === "thanks") return { page: "complete" };
+  if (!field) return;
 
-  const value = answers[field];
   const reject = (code, message) => ({ field, code, message });
-  if (value === undefined) return reject("required", "Please answer this question.");
-  if (field === "Q1") {
-    if (typeof value !== "string") return reject("invalid_type", "Choose one answer.");
-    if (!survey.frequency.choices.choices.some((c) => c.value === value))
-      return reject("invalid_choice", "Choose a frequency shown here.");
-    return { page: "activities", field, value };
-  }
-
-  if (!Array.isArray(value) || value.some((v) => typeof v !== "string"))
-    return reject("invalid_type", "Send a list of activities.");
-  if (!value.length) return reject("required", "Choose at least one option.");
+  if (!Object.hasOwn(answers, field)) return reject("required", "Please answer this question.");
+  const answer = answers[field];
+  const many = page.kind === "checkbox";
+  const picks = many ? answer : [answer];
   if (
-    new Set(value).size !== value.length ||
-    value.some((v) => !session.choices.some((c) => c.value === v))
+    !Array.isArray(picks) ||
+    picks.some((v) => !["string", "number", "boolean"].includes(typeof v))
   )
-    return reject("invalid_choice", "Choose each listed activity at most once.");
-  if (value.includes("none") && value.length > 1)
-    return reject("constraint_failed", "Choose None of these by itself, or choose activities.");
-  if (value.length < survey.activities.min) return reject("too_few", "Select more activities.");
-  if (value.length > survey.activities.max) return reject("too_many", "Select fewer activities.");
+    return reject("invalid_type", many ? "Send a list of codes." : "Choose one answer.");
+  if (!picks.length) return reject("required", "Choose at least one option.");
+  const options = page.choices.choices;
+  if (
+    new Set(picks).size !== picks.length ||
+    picks.some((v) => !options.some((c) => c.value === v))
+  )
+    return reject("invalid_choice", "Choose each listed option at most once.");
+  if (picks.length > 1 && options.some((c) => c.exclusive && picks.includes(c.value)))
+    return reject("constraint_failed", "An exclusive option must be chosen by itself.");
+  if (picks.length < page.min) return reject("too_few", "Select more options.");
+  if (picks.length > page.max) return reject("too_many", "Select fewer options.");
+}
 
-  // This is the single contains(Q2.value, "none") rule in survey.osl.
-  return { page: value.includes("none") ? "screened_out" : "thanks", field, value };
+function terminal({ name, outcome = "screenOut", message = "Thank you" }) {
+  return {
+    kind: "terminate",
+    name,
+    code: outcome,
+    message: content(message),
+    status: outcome === "complete" ? "complete" : "screened_out",
+  };
+}
+
+// A failed answer leaves the same screen available for correction.
+export function advance(pages, session, answers) {
+  const page = pages[session.index];
+  const error = validate(page, answers);
+  if (error) return error;
+
+  const answer = answers[page.name];
+  if (page.kind !== "display") {
+    session.answers[page.name] = answer;
+    const picks = page.kind === "radio" ? [answer] : answer;
+    if (page.choices.choices.some((c) => c.terminate && picks.includes(c.value)))
+      session.end = terminal(page);
+  }
+  const exit = page.exits.find((rule) => rule.matches(session.answers));
+  if (!session.end && exit) session.end = terminal(exit);
+  session.index++;
+  if (!session.end && session.index === pages.length)
+    session.end = terminal({ name: "completion", outcome: "complete" });
+  // Going back and taking an earlier exit must not retain later answers.
+  if (session.end) {
+    for (const later of pages.slice(session.index)) delete session.answers[later.name];
+  }
 }

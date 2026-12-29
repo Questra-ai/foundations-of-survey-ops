@@ -40,10 +40,49 @@ Run `npm run demo` for the [curl walkthrough](walkthrough.sh), or run the [Postm
 
 Run `npm run answers` to see accepted Q1 strings and Q2 arrays in SQLite. The query filters by the hash of the current survey file. The display, failed attempts and session credentials have no answer rows. Restarting clears sessions and retries. The local file `episode-2/answers.sqlite` persists until you remove it.
 
+## Try the lunch survey
+
+Stop the first server. Run `npm start -- episode-2/lunch.osl` at the repository root. In another terminal, create a session and answer the first question.
+
+```sh
+base=http://127.0.0.1:4317/v1/sessions
+first=$(curl -sS "$base/init" -H 'Content-Type: application/json' \
+  -d '{"survey":"connected","mode":"test","link":"example-link"}')
+echo "$first" | jq .render_packet
+bearer=$(jq -r .session_token <<<"$first")
+screen=$(jq -r .render_packet.screen_token <<<"$first")
+curl -sS "$base/advance" -H 'Content-Type: application/json' \
+  -H "Authorization: Bearer $bearer" \
+  -d "$(jq -cn --arg token "$screen" \
+  '{screen_token:$token,answers:{Days:["mon","fri"]},idempotency_key:"days"}')" | jq .
+```
+
+The first question is now a `manyOf` named `Days`. The next one is a `oneOf` named `Meal`. Try sending `{"Meal":1}` with the latest tokens to see a meal label in the next prompt. Sending `{"Meal":3}` instead completes the survey early. Start over with `{"Days":["away"]}` for a screen-out. Inspect accepted answers with `npm run answers -- episode-2/lunch.osl`.
+
+## Supported OSL
+
+The server reads one file at startup. For your own survey, copy [lunch.osl](lunch.osl), edit it, then run `npm run check -- my-survey.osl` and `npm start -- my-survey.osl`. Use the same local `connected` survey ID and `example-link` for any file. The request never selects a file on disk. The bundled curl script and Postman collection use the original activities questions.
+
+Write one block per screen, starting with a question or display. A `terminate` runs between screens. Reaching the end completes the survey automatically.
+
+| OSL block | Packet kind | Answer example |
+| --- | --- | --- |
+| `radio` | `oneOf` | `{"Meal":1}` |
+| `checkbox` | `manyOf` | `{"Days":["mon","fri"]}` |
+| `display` | `present` | `{}` |
+| `terminate` | `terminate` | No further requests are needed. |
+
+- Give each block a unique name starting with a letter, followed by letters, digits or underscores. Use plain single-line wording and static choice lists with string, number or boolean codes. Code types matter.
+- Questions are required. Checkboxes support `min`, `max` and `exclusive`. Both kinds support `order = "shuffle"`, `locked` positions and the inline `terminate = true` shorthand.
+- In a question prompt, use `${Meal.selected.label}` to insert the label of an earlier radio answer.
+- A named exit can be unconditional or use a single comparison like `Meal.value == 3` or `contains(Days.value, "away")`. The exit defaults to `screenOut`. You can set `outcome = complete` and supply a plain `message`.
+
+The lesson omits loops, general expressions, dynamic choices, uploads and other input types. Only local test sessions are available.
+
 ## Read the implementation
 
-- [load.mjs](load.mjs) checks the four blocks and their allowed properties. You can change plain wording and restart. Adding another question, a different condition, or even switching to the inline variant fails before the server listens.
-- [survey.mjs](survey.mjs) shows the three screens, the selected-label substitution, the one shuffle, validation and the one conditional exit. This is the entire survey logic.
-- [server.mjs](server.mjs) handles init, advance, back and exact-request retries for local test sessions. [answers.mjs](answers.mjs) holds the SQL demonstration.
-
-There is no support for arbitrary logic, loops, other input types, uploads or additional surveys. Session tokens are local and temporary. Use synthetic data and keep the server on loopback.
+- [load.mjs](load.mjs) runs OSL diagnostics, checks the lesson subset and associates exits with the preceding screen.
+- [survey.mjs](survey.mjs) resolves labels and choice order, validates answers and chooses the next screen.
+- [server.mjs](server.mjs) handles the three POST routes, session tokens, Back and exact retries.
+- [answers.mjs](answers.mjs) stores accepted answers, grouped by the survey file's hash.
+- [The HTTP tests](../tests/lesson.test.mjs) exercise both surveys and check requests and responses against the [OSP snapshot](../snapshots/osp/README.md).

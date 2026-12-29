@@ -1,0 +1,38 @@
+checkbox "Days" {
+  prompt = "Which days could you join us for lunch?"
+  max = 2
+  choices = [
+    { value = "mon", label = "Monday" },
+    { value = "wed", label = "Wednesday" },
+    { value = "fri", label = "Friday" },
+    { value = "away", label = "I'm away", exclusive = true }
+  ]
+}
+
+terminate "Unavailable" {
+  when = contains(Days.value, "away")
+  message = "We'll catch you next time."
+}
+
+radio "Meal" {
+  prompt = "Which meal would you like?"
+  choices = [
+    { value = 1, label = "Soup & salad" },
+    { value = 2, label = "Sandwich" },
+    { value = 3, label = "I'll bring my own" }
+  ]
+}
+
+terminate "NoOrder" {
+  when = Meal.value == 3
+  outcome = complete
+  message = "See you at lunch!"
+}
+
+radio "Side" {
+  prompt = "What would you like with your ${Meal.selected.label}?"
+  choices = [
+    { value = "fruit", label = "Fruit" },
+    { value = "chips", label = "Chips" }
+  ]
+}

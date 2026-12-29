@@ -1,35 +1,39 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { load, source } from "../episode-2/load.mjs";
+import { load, readSurvey } from "../episode-2/load.mjs";
 import { start } from "../episode-2/server.mjs";
 import { openAnswers } from "../episode-2/answers.mjs";
+import { checkExchange } from "./contract.mjs";
 
-test("valid OSL outside the lesson cannot quietly run", async () => {
-  for (const other of [
-    readFileSync(new URL("../episode-1/inline.osl", import.meta.url), "utf8"),
-    source + '\ntext "Q3" { prompt = "Why?" }',
-    source.replace('radio "Q1" {', 'radio "Q1" {\n  optional = true'),
-    source.replace("Q1.selected.label", "Q1.value"),
-    source.replace('"walking"', '"none"'),
-    source.replace('contains(Q2.value, "none")', 'contains(Q2.value, "walking")'),
-    source.replace("locked = true", "locked = true, terminate = true"),
-    source.replace('label = "Walking"', 'label = "Walking", when = Q1.value == "weekly"'),
-  ])
-    await assert.rejects(load(other), /Outside Episode 2/);
-  assert.equal(
-    (await load(source.replace("Every week", "Weekly"))).frequency.choices.choices[0].label,
-    "Weekly",
+const source = readSurvey();
+
+test("source diagnostics catch unknown attributes before compilation drops them", async () => {
+  await assert.rejects(
+    load(source.replace('radio "Q1" {', 'radio "Q1" {\n  extra = "ignored"')),
+    /Unknown attribute "extra"/,
   );
 });
 
-async function lesson(t) {
+test("OSL outside the lesson cannot quietly run", async () => {
+  for (const other of [
+    source + '\ntext "Q3" { prompt = "Why?" }',
+    source.replace('radio "Q1" {', 'radio "Q1" {\n  optional = true'),
+    source.replace("Q1.selected.label", "Q1.value"),
+    source.replace('contains(Q2.value, "none")', 'Q1.value != "weekly"'),
+    source.replace("locked = true", 'locked = true, terminate = { message = "Bye" }'),
+    source.replace('label = "Walking"', 'label = "Walking", when = Q1.value == "weekly"'),
+  ])
+    await assert.rejects(load(other), /Outside Episode 2/);
+});
+
+async function lesson(t, file) {
   const dir = mkdtempSync(join(tmpdir(), "activities-"));
   const database = join(dir, "test.sqlite");
-  const server = await start({ port: 0, database });
-  const db = openAnswers(database);
+  const server = await start({ port: 0, database, file });
+  const db = openAnswers(database, readSurvey(file));
   t.after(async () => {
     await new Promise((resolve) => server.close(resolve));
     db.close();
@@ -47,7 +51,7 @@ async function lesson(t) {
     });
     const result = await r.json();
     assert.equal(r.status, expected, JSON.stringify(result));
-    assert.equal(r.headers.get("cache-control"), "no-store");
+    checkExchange(route, body, r, result);
     if (expected !== 200) return result;
     assert.equal(result.mode, "test");
     assert.equal(result.debug, false);
@@ -126,4 +130,65 @@ test("Back preserves the order, repipes the new label and replaces the accepted 
     db.rows().map((r) => JSON.parse(r.answer_json)),
     ["rarely", ["none"]],
   );
+});
+
+test("a different file can start with a checkbox and finish on a radio", async (t) => {
+  const { q1: days, send, db } = await lesson(t, "episode-2/lunch.osl");
+  assert.equal(days.resources[0].kind, "manyOf");
+  assert.deepEqual(
+    days.resources[0].choices.map((c) => c.value),
+    ["mon", "wed", "fri", "away"],
+  );
+  const tooMany = await send(days, { Days: ["mon", "wed", "fri"] }, "too-many", 422);
+  assert.equal(tooMany.validation[0].code, "too_many");
+  const meal = await send(days, { Days: ["wed"] });
+  assert.equal(
+    (await send(meal, { Meal: "1" }, "wrong-type", 422)).validation[0].code,
+    "invalid_choice",
+  );
+  const side = await send(meal, { Meal: 1 });
+  assert.equal(side.resources[0].prompt, "What would you like with your Soup &amp; salad?");
+  assert.equal(side.actions.advance_label, "Finish");
+  const done = await send(side, { Side: "fruit" });
+  assert.equal(done.resources[0].status, "complete");
+  assert.deepEqual(
+    db.rows().map((r) => JSON.parse(r.answer_json)),
+    [["wed"], 1, "fruit"],
+  );
+});
+
+test("an earlier exit after Back drops the later answer", async (t) => {
+  const { q1: days, send, post, db } = await lesson(t, "episode-2/lunch.osl");
+  const meal = await send(days, { Days: ["mon"] });
+  await send(meal, { Meal: 2 });
+  await post("back", {});
+  const again = await post("back", {});
+  const end = await send(again, { Days: ["away"] });
+  assert.equal(end.resources[0].status, "screened_out");
+  assert.equal(end.resources[0].message, "We'll catch you next time.");
+  assert.deepEqual(
+    db.rows().map((r) => r.question),
+    ["Days"],
+  );
+});
+
+test("radio equality can finish early with a named completion", async (t) => {
+  const { q1: days, send } = await lesson(t, "episode-2/lunch.osl");
+  const meal = await send(days, { Days: ["fri"] });
+  const end = await send(meal, { Meal: 3 });
+  assert.equal(end.resources[0].status, "complete");
+  assert.equal(end.resources[0].name, "NoOrder");
+  assert.deepEqual(end.actions, { advance: false, back: false });
+});
+
+test("the inline Episode 1 exit stays private until the answer is accepted", async (t) => {
+  const { q1, send } = await lesson(t, "episode-1/inline.osl");
+  const q2 = await send(q1, { Q1: "weekly" });
+  assert.deepEqual(q2.resources[0].choices.at(-1), {
+    value: "none",
+    label: "None of these",
+    exclusive: true,
+  });
+  const end = await send(q2, { Q2: ["none"] });
+  assert.equal(end.resources[0].status, "screened_out");
 });
