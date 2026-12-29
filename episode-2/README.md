@@ -85,4 +85,4 @@ The lesson omits loops, general expressions, dynamic choices, uploads and other 
 - [survey.mjs](survey.mjs) resolves labels and choice order, validates answers and chooses the next screen.
 - [server.mjs](server.mjs) handles the three POST routes, session tokens, Back and exact retries.
 - [answers.mjs](answers.mjs) stores accepted answers, grouped by the survey file's hash.
-- [The HTTP tests](../tests/lesson.test.mjs) exercise both surveys and check requests and responses against the [OSP snapshot](../snapshots/osp/README.md).
+- [The HTTP tests](../tests/lesson.test.mjs) exercise both surveys and check requests and responses against the [published OSP 0.1.0 schemas](https://github.com/Questra-ai/open-survey-protocol/tree/v0.1.0/spec).

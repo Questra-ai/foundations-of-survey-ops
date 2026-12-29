@@ -41,10 +41,12 @@ Follow the [lunch walkthrough](episode-2/README.md#try-the-lunch-survey), then c
 
 The [OSL parser and verifier](https://github.com/Questra-ai/open-survey-language/tree/9cd51fde7614b49b73cc67d65912b573a60fdec8) read the source. The lesson supports a [small subset](episode-2/README.md#supported-osl) of OSL. The client receives one screen at a time. The server keeps the conditions, choice ordering and answer history.
 
-`npm test` runs isolated HTTP sessions and checks their messages against the [pinned OSP snapshot](snapshots/osp/README.md). The tests cover the session operations used here. This example makes no claim of complete OSP conformance.
+`npm test` runs isolated HTTP sessions. The [contract check](tests/contract.mjs) imports the OpenAPI document and JSON schemas from [`@questra-ai/open-survey-protocol@0.1.0`](https://www.npmjs.com/package/@questra-ai/open-survey-protocol/v/0.1.0). It checks each request and response against the schemas for that operation and HTTP status, along with the response media type and cache policy.
+
+The tests cover the session operations used in Episode 2. The [OSP draft](https://github.com/Questra-ai/open-survey-protocol/blob/v0.1.0/spec/osp.md#versioning) uses protocol version `0`. The `/v1` in the URLs is a fixed route prefix.
 
 Use synthetic answers only. The server runs on loopback, stores answers in a local SQLite file and forgets session credentials on restart. It is intended for a local lesson.
 
 ## License
 
-[Apache License 2.0](LICENSE). The bundled Open Survey Protocol files include their [original notice](snapshots/osp/NOTICE).
+[Apache License 2.0](LICENSE). See [NOTICE](NOTICE) for attribution.
